@@ -46,7 +46,7 @@ const SERVICES = [
   {
     id: "tracking",
     title: "Track Feedback",
-    description: "Use your email to see the status of your reports.",
+    description: "Check your submitted feedback and administrator updates by email.",
     image: IMAGES.line,
     icon: ClipboardList,
     color: "red",

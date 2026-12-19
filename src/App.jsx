@@ -39,6 +39,7 @@ import {
 // MAIN PAGES
 // =====================================================
 
+import Dashboard from "./pages/Dashboard.jsx";
 import Home from "./pages/Home.jsx";
 import { supabase } from "./lib/supabase.js";
 
@@ -180,11 +181,13 @@ function Portal({ profile, logout }) {
 
   const [feedback, setFeedback] = useState([]);
   const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(reviews);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     if (!reviews) return;
     let active = true;
     async function loadInbox() {
+      setLoading(true);
       setLoadError("");
       try {
         const {data, error} = await supabase.from("feedback")
@@ -200,6 +203,8 @@ function Portal({ profile, logout }) {
         })));
       } catch {
         if (active) setLoadError("Unable to load the feedback inbox. Check the database setup and connection.");
+      } finally {
+        if (active) setLoading(false);
       }
     }
     loadInbox();
@@ -729,14 +734,7 @@ function Portal({ profile, logout }) {
       {/* ============================================= */}
 
       <main className="flex-1">
-        {reviews && <div className="flex justify-center p-2 gap-3 items-center">
-          {loadError && <span role="alert">{loadError}</span>}
-          <button className="secondary" onClick={() => setRefresh(x=>x+1)}>Refresh inbox</button>
-        </div>}
         {loginOpen && <Login close={() => setLoginOpen(false)} />}
-        {profile && <div className="px-4 py-2 text-center text-sm bg-mint text-navy">
-          Signed in as <strong>{roles[profile.role]}</strong>
-        </div>}
 
         {/* ======================================= */}
         {/* HOME PAGE */}
@@ -746,7 +744,6 @@ function Portal({ profile, logout }) {
 
           <Home
             announcements={announcements}
-            
             featured={featured}
             goto={goto}
             setSelectedAnnouncement={setSelectedAnnouncement}
@@ -784,7 +781,7 @@ function Portal({ profile, logout }) {
         )}
 
         {/* ======================================= */}
-        {/* NEW: PRIVATE FEEDBACK TRACKING */}
+        {/* EMAIL-BASED FEEDBACK TRACKING */}
         {/* ======================================= */}
 
         {tab === "track" && !admin && (
@@ -798,18 +795,18 @@ function Portal({ profile, logout }) {
 
         {tab === "dashboard" && admin && (
 
-          <section className="mx-auto max-w-7xl px-5 py-12">
-            <p className="text-xs font-bold uppercase tracking-widest text-teal">Administrator workspace</p>
-            <h1 className="my-4 text-3xl font-extrabold">Project dashboard</h1>
-            <div className="panel p-6 space-y-4">
-              <h2 className="text-xl font-bold">{notices ? "Construction announcements" : "Community feedback"}</h2>
-              <p>{notices ? announcements.length + " announcements" :
-                feedback.filter(item => item.status !== "Resolved").length + " open reports out of " + feedback.length}</p>
-              <button className="primary" onClick={() => goto(notices ? "manage-announcements" : "manage-feedback")}>
-                {notices ? "Manage announcements" : "Open feedback inbox"}
-              </button>
-            </div>
-          </section>
+          <Dashboard
+            announcements={announcements}
+            feedback={feedback}
+            goto={goto}
+            setEditing={setEditing}
+            setSelectedFeedback={setSelectedFeedback}
+            setSelectedAnnouncement={setSelectedAnnouncement}
+            role={profile.role}
+            loading={loading}
+            loadError={loadError}
+            refresh={() => setRefresh(value => value+1)}
+          />
         )}
 
         {/* ======================================= */}
@@ -835,7 +832,11 @@ function Portal({ profile, logout }) {
 
         {tab === "manage-feedback" && reviews && (
 
+          <>
+          {loadError && <p className="p-4 text-center" role="alert">{loadError}</p>}
           <FeedbackManagement
+            loading={loading}
+            onRefresh={() => setRefresh(value => value + 1)}
             filteredFeedback={filteredFeedback}
             feedbackSearch={feedbackSearch}
             setFeedbackSearch={setFeedbackSearch}
@@ -843,6 +844,7 @@ function Portal({ profile, logout }) {
             setFeedbackStatus={setFeedbackStatus}
             setSelectedFeedback={setSelectedFeedback}
           />
+          </>
 
         )}
 
@@ -890,7 +892,11 @@ function Portal({ profile, logout }) {
 
             <div className="mt-4 flex flex-col items-start gap-3 text-sm text-slate-300">
 
-              {navItems.map(([page,label]) =>
+              {(admin ? navItems : [
+                ["announcements", "Construction announcements"],
+                ["submit", "Submit feedback"],
+                ["track", "Track a report"]
+              ]).map(([page,label]) =>
                 <button type="button" key={page} className="hover:text-white" onClick={() => goto(page)}>{label}</button>
               )}
             </div>
