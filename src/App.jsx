@@ -510,7 +510,7 @@ function App() {
   // =====================================================
 
   return (
-    <div className="min-h-screen bg-[#f6f9fa] text-navy">
+    <div className="flex min-h-screen flex-col bg-[#f6f9fa] text-navy">
 
       {/* ============================================= */}
       {/* TOP NOTICE BAR (replaces demonstration strip) */}
@@ -713,7 +713,7 @@ function App() {
       {/* MAIN APPLICATION CONTENT */}
       {/* ============================================= */}
 
-      <main>
+      <main className="flex-1">
 
         {/* ======================================= */}
         {/* HOME PAGE */}
