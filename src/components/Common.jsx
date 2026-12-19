@@ -1056,13 +1056,18 @@ function FeedbackForm({ onSubmit }) {
     }));
   };
 
-  // Submit feedback
-  const handleSubmit = (event) => {
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const handleSubmit = async event => {
     event.preventDefault();
-
-    const id = onSubmit(form);
-
-    setSubmitted(id);
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      setSubmitted(await onSubmit(form));
+    } catch {
+      setError("Could not confirm submission. Check the email, location, description (at least 10 characters) and connection.");
+    } finally { setBusy(false); }
   };
 
   // Reset feedback form
@@ -1089,8 +1094,7 @@ function FeedbackForm({ onSubmit }) {
         </h3>
 
         <p className="mt-2 text-sm text-slate-500">
-          Your report is saved in this browser.
-          Keep this reference to check its status here.
+          Keep this reference for follow-up. To check your status, open Track feedback and enter your email address.
         </p>
 
         <div className="mx-auto mt-5 max-w-xs rounded-xl bg-slate-50 p-4">
@@ -1100,7 +1104,7 @@ function FeedbackForm({ onSubmit }) {
           </p>
 
           <p className="mt-1 font-mono text-lg font-extrabold text-teal">
-            {submitted}
+            <span className="break-all select-all">{submitted}</span>
           </p>
 
         </div>
@@ -1215,16 +1219,17 @@ function FeedbackForm({ onSubmit }) {
         This is a demonstration portal.
         Do not submit sensitive personal information
         or urgent safety reports.
-        Entries are saved only to this browser.
+        Use fictional details. Reports are saved in Supabase.
 
       </p>
 
-      <button
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+      <button disabled={busy}
         className="primary w-full"
         type="submit"
       >
         <Send size={17} />
-        Submit feedback
+        {busy ? "Submitting…" : "Submit feedback"}
       </button>
 
     </form>
@@ -1249,17 +1254,20 @@ function FeedbackDetails({
     item.adminNote || ""
   );
 
-  // Save administrator updates
-  const handleUpdate = (event) => {
+  const [saving,setSaving] = useState(false);
+  const [error,setError] = useState("");
+  async function handleUpdate(event) {
     event.preventDefault();
-
-    onUpdate(item.id, {
-      status: status,
-      adminNote: note.trim(),
-    });
-
-    onClose();
-  };
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onUpdate(item.id,{status,adminNote:note.trim()});
+      onClose();
+    } catch {
+      setError("Could not save. Change the status or add a note and check your connection.");
+      setSaving(false);
+    }
+  }
 
   return (
     <Modal
@@ -1376,7 +1384,7 @@ function FeedbackDetails({
             </select>
           </Field>
 
-          <Field label="Update note (visible in tracking)">
+          <Field label="Internal note (administrators only)">
             <textarea
               rows={3}
               maxLength={1000}
@@ -1388,11 +1396,9 @@ function FeedbackDetails({
             />
           </Field>
 
-          <button
-            className="primary w-full"
-            type="submit"
-          >
-            Save feedback update
+          {error && <p role="alert">{error}</p>}
+          <button disabled={saving} className="primary w-full" type="submit">
+            {saving ? "Saving…" : "Save feedback update"}
           </button>
 
         </form>

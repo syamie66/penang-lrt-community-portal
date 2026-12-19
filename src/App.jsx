@@ -19,7 +19,7 @@ import {
 
 import {
   INITIAL_ANNOUNCEMENTS,
-  INITIAL_FEEDBACK,
+
   readStored,
   makeId,
 } from "./lib/data.js";
@@ -40,7 +40,7 @@ import {
 // =====================================================
 
 import Home from "./pages/Home.jsx";
-import Dashboard from "./pages/Dashboard.jsx";
+import { supabase } from "./lib/supabase.js";
 
 // =====================================================
 // MODULE COMPONENTS
@@ -57,42 +57,118 @@ import FeedbackManagement from "./modules/FeedbackManagement.jsx";
 // =====================================================
 
 const ANNOUNCEMENT_KEY = "mutiara-announcements-v1";
-const FEEDBACK_KEY = "mutiara-feedback-v1";
+const roles = {
 
-// =====================================================
-// GENERATE FEEDBACK TRACKING REFERENCE
-// =====================================================
+  announcement_admin: "Announcement Administrator",
+  feedback_admin: "Feedback Administrator",
+};
 
-function generateTrackingId(date) {
-
-  // Get submission date in YYYYMMDD format
-  const year = date.getFullYear();
-
-  const month = String(
-    date.getMonth() + 1
-  ).padStart(2, "0");
-
-  const day = String(
-    date.getDate()
-  ).padStart(2, "0");
-
-  const dateCode = `${year}${month}${day}`;
-
-  // Generate a random identifier
-  const uniqueCode = crypto.randomUUID()
-    .replace(/-/g, "")
-    .slice(0, 8)
-    .toUpperCase();
-
-  // Example: FB-20261027-A4F92C18
-  return `FB-${dateCode}-${uniqueCode}`;
+function Login({ close }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: form.get("email").trim(),
+        password: form.get("password"),
+      });
+      if (error) setMessage("Unable to sign in. Check your email and password or try again later.");
+    } catch {
+      setMessage("Unable to reach Supabase. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Administrator sign in" onClose={close}>
+      <form className="space-y-5" onSubmit={submit}>
+        <p className="text-sm text-slate-600">Visitors can submit and track feedback without signing in.</p>
+        <label className="block"><span className="field-label">Email</span>
+          <input className="field" name="email" type="email" autoComplete="username" required autoFocus />
+        </label>
+        <label className="block"><span className="field-label">Password</span>
+          <input className="field" name="password" type="password" autoComplete="current-password" required />
+        </label>
+        {message && <p role="alert" className="text-red-700">{message}</p>}
+        <button className="primary w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+      </form>
+    </Modal>
+  );
 }
 
-// =====================================================
-// MAIN APPLICATION
-// =====================================================
-
+// Keep the auth callback synchronous. Fetch the role only after React receives the session.
 function App() {
+  const [id, setId] = useState(undefined);
+  const [profile, setProfile] = useState(null);
+  const [problem, setProblem] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const next = session?.user?.id ?? null;
+      setId(next);
+      setProfile(old => next && old?.user_id === next ? old : null);
+      if (!next) setProblem("");
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from("profiles")
+          .select("user_id, full_name, role").eq("user_id", id).single();
+        if (error || data?.user_id !== id) throw new Error();
+        if (!Object.hasOwn(roles, data.role)) {
+          if (active) setProblem("This account has no administrator access. Sign out to use the public portal.");
+          return;
+        }
+        if (active) setProfile(data);
+      } catch {
+        if (active) setProblem("Could not read your portal role. Check the Supabase project and profile permissions.");
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [id, attempt]);
+
+  async function logout() {
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) throw error;
+    } catch {
+      setProblem("Sign out failed. Check your connection and try again.");
+    }
+  }
+  if (problem) return (
+    <main className="mx-auto max-w-lg p-8 space-y-4">
+      <p role="alert">{problem}</p>
+      <button className="primary" onClick={() => { setProblem(""); setAttempt(x => x+1); }}>Retry</button>
+      <button className="secondary ml-3" onClick={logout}>Sign out</button>
+    </main>
+  );
+  if (id === undefined || (id && profile?.user_id !== id))
+    return <p className="p-10 text-center" role="status">Checking your account…</p>;
+  return <Portal key={id || "guest"} profile={id ? profile : null} logout={logout} />;
+}
+
+function Portal({ profile, logout }) {
+  const [loginOpen, setLoginOpen] = useState(false);
+  const notices = profile?.role === "announcement_admin";
+  const reviews = profile?.role === "feedback_admin";
+
+  const admin = notices || reviews;
+  const accountLabel = profile ? "Sign out" : "Admin login";
+  function accountAction() {
+    setMobileMenu(false);
+    if (profile) logout();
+    else setLoginOpen(true);
+  }
+
 
   // =====================================================
   // 1. DATA STATE
@@ -102,17 +178,41 @@ function App() {
     readStored(ANNOUNCEMENT_KEY, INITIAL_ANNOUNCEMENTS)
   );
 
-  const [feedback, setFeedback] = useState(() =>
-    readStored(FEEDBACK_KEY, INITIAL_FEEDBACK)
-  );
+  const [feedback, setFeedback] = useState([]);
+  const [loadError, setLoadError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    if (!reviews) return;
+    let active = true;
+    async function loadInbox() {
+      setLoadError("");
+      try {
+        const {data, error} = await supabase.from("feedback")
+          .select("feedback_id,reference_number,contact_name,contact_email,category,location,description,status,created_at,updated_at,feedback_history(updated_at,admin_note)")
+          .order("created_at", {ascending:false});
+        if (error) throw error;
+        if (active) setFeedback(data.map(row => ({
+          id:row.reference_number, key:row.feedback_id,
+          name:row.contact_name || "Community User", email:row.contact_email || "Unavailable",
+          location:row.location, category:row.category, description:row.description,
+          status:row.status, createdAt:row.created_at, updatedAt:row.updated_at,
+          adminNote:[...(row.feedback_history || [])].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))[0]?.admin_note || ""
+        })));
+      } catch {
+        if (active) setLoadError("Unable to load the feedback inbox. Check the database setup and connection.");
+      }
+    }
+    loadInbox();
+    return () => {active = false;};
+  }, [reviews,refresh]);
 
   // =====================================================
   // 2. NAVIGATION STATE
   // =====================================================
 
-  const [tab, setTab] = useState("home");
+  const [tab, setTab] = useState(admin ? "dashboard" : "home");
 
-  const [admin, setAdmin] = useState(false);
+
 
   const [mobileMenu, setMobileMenu] = useState(false);
 
@@ -154,7 +254,7 @@ function App() {
   const [feedbackStatus, setFeedbackStatus] =
     useState("All statuses");
 
-  // Email tracking search is now managed inside
+  // Tracking is managed inside
   // FeedbackTracking.jsx instead of App.jsx.
 
   // =====================================================
@@ -170,16 +270,6 @@ function App() {
     );
 
   }, [announcements]);
-
-  // Save feedback whenever it changes
-  useEffect(() => {
-
-    localStorage.setItem(
-      FEEDBACK_KEY,
-      JSON.stringify(feedback)
-    );
-
-  }, [feedback]);
 
   // =====================================================
   // 7. NAVIGATION FUNCTIONS
@@ -198,70 +288,18 @@ function App() {
 
   };
 
-  // Switch between public and administrator demo
-  const roleChange = () => {
-
-    setAdmin(!admin);
-
-    if (admin) {
-      goto("home");
-    } else {
-      goto("dashboard");
-    }
-
-  };
-
   // =====================================================
   // MODULE 2: COMMUNITY FEEDBACK SUBMISSION
   // =====================================================
 
-  const addFeedback = (form) => {
-
-    // Get submission date and time
-    const currentDate = new Date();
-
-    const timestamp = currentDate.toISOString();
-
-    // Generate date-based tracking reference
-    let trackingId = generateTrackingId(currentDate);
-
-    // Avoid duplicate references within local data
-    while (feedback.some((item) => item.id === trackingId)) {
-      trackingId = generateTrackingId(currentDate);
-    }
-
-    // Create the feedback record
-    const newFeedback = {
-      ...form,
-
-      id: trackingId,
-
-      name: form.name.trim(),
-
-      email: form.email.trim().toLowerCase(),
-
-      location: form.location.trim(),
-
-      description: form.description.trim(),
-
-      status: "Submitted",
-
-      createdAt: timestamp,
-
-      updatedAt: timestamp,
-
-      adminNote: "",
-    };
-
-    // Save new feedback to React state
-    setFeedback((previousFeedback) => [
-      newFeedback,
-      ...previousFeedback,
-    ]);
-
-    // Return the reference to FeedbackForm
-    return trackingId;
-
+  const addFeedback = async form => {
+    const {data,error} = await supabase.rpc("lrt_guest_submit", {
+      p_name:form.name.trim(), p_email:form.email.trim(),
+      p_category:form.category, p_location:form.location.trim(),
+      p_description:form.description.trim()
+    });
+    if (error || !data) throw new Error("Submission failed");
+    return data;
   };
 
   // =====================================================
@@ -332,26 +370,14 @@ function App() {
   // =====================================================
 
   // Administrator updates feedback status or notes
-  const updateFeedback = (id, data) => {
-
-    setFeedback((previousFeedback) =>
-      previousFeedback.map((item) => {
-
-        if (item.id === id) {
-
-          return {
-            ...item,
-            ...data,
-            updatedAt: new Date().toISOString(),
-          };
-
-        }
-
-        return item;
-
-      })
-    );
-
+  const updateFeedback = async (id, data) => {
+    const row = feedback.find(item => item.id === id);
+    if (!reviews || !row) throw new Error("Report unavailable");
+    const {error} = await supabase.rpc("lrt_update_feedback", {
+      p_feedback_id:row.key, p_status:data.status, p_note:data.adminNote || null
+    });
+    if (error) throw error;
+    setRefresh(value => value+1);
   };
 
   // =====================================================
@@ -486,13 +512,8 @@ function App() {
     ? [
         ["dashboard", "Dashboard", LayoutDashboard],
 
-        [
-          "manage-announcements",
-          "Announcements",
-          Megaphone,
-        ],
-
-        ["manage-feedback", "Feedback inbox", Inbox],
+        notices ? ["manage-announcements", "Announcements", Megaphone]
+                : ["manage-feedback", "Feedback inbox", Inbox],
       ]
 
     : [
@@ -614,12 +635,8 @@ function App() {
 
             <button
               type="button"
-              onClick={roleChange}
-              aria-label={
-                admin
-                  ? "Switch to public view"
-                  : "Switch to administrator demo"
-              }
+              onClick={accountAction}
+              aria-label={accountLabel}
               className={`
                 hidden items-center gap-2 rounded-xl border
                 px-4 py-2.5 text-xs font-bold sm:flex
@@ -633,7 +650,7 @@ function App() {
 
               <ShieldCheck size={16} />
 
-              {admin ? "Public view" : "Admin demo"}
+              {accountLabel}
 
             </button>
 
@@ -692,14 +709,12 @@ function App() {
             <button
               type="button"
               className="mt-2 flex w-full items-center gap-3 rounded-xl bg-navy px-4 py-3 text-sm font-bold text-white"
-              onClick={roleChange}
+              onClick={accountAction}
             >
 
               <ShieldCheck size={18} />
 
-              {admin
-                ? "Switch to public view"
-                : "Switch to admin demo"}
+              {accountLabel}
 
             </button>
 
@@ -714,6 +729,14 @@ function App() {
       {/* ============================================= */}
 
       <main className="flex-1">
+        {reviews && <div className="flex justify-center p-2 gap-3 items-center">
+          {loadError && <span role="alert">{loadError}</span>}
+          <button className="secondary" onClick={() => setRefresh(x=>x+1)}>Refresh inbox</button>
+        </div>}
+        {loginOpen && <Login close={() => setLoginOpen(false)} />}
+        {profile && <div className="px-4 py-2 text-center text-sm bg-mint text-navy">
+          Signed in as <strong>{roles[profile.role]}</strong>
+        </div>}
 
         {/* ======================================= */}
         {/* HOME PAGE */}
@@ -723,7 +746,7 @@ function App() {
 
           <Home
             announcements={announcements}
-            feedback={feedback}
+            
             featured={featured}
             goto={goto}
             setSelectedAnnouncement={setSelectedAnnouncement}
@@ -761,16 +784,12 @@ function App() {
         )}
 
         {/* ======================================= */}
-        {/* NEW: EMAIL-BASED FEEDBACK TRACKING */}
+        {/* NEW: PRIVATE FEEDBACK TRACKING */}
         {/* ======================================= */}
 
         {tab === "track" && !admin && (
 
-          <FeedbackTracking
-            feedback={feedback}
-            setSelectedFeedback={setSelectedFeedback}
-          />
-
+          <FeedbackTracking />
         )}
 
         {/* ======================================= */}
@@ -779,21 +798,25 @@ function App() {
 
         {tab === "dashboard" && admin && (
 
-          <Dashboard
-            announcements={announcements}
-            feedback={feedback}
-            goto={goto}
-            setEditing={setEditing}
-            setSelectedFeedback={setSelectedFeedback}
-          />
-
+          <section className="mx-auto max-w-7xl px-5 py-12">
+            <p className="text-xs font-bold uppercase tracking-widest text-teal">Administrator workspace</p>
+            <h1 className="my-4 text-3xl font-extrabold">Project dashboard</h1>
+            <div className="panel p-6 space-y-4">
+              <h2 className="text-xl font-bold">{notices ? "Construction announcements" : "Community feedback"}</h2>
+              <p>{notices ? announcements.length + " announcements" :
+                feedback.filter(item => item.status !== "Resolved").length + " open reports out of " + feedback.length}</p>
+              <button className="primary" onClick={() => goto(notices ? "manage-announcements" : "manage-feedback")}>
+                {notices ? "Manage announcements" : "Open feedback inbox"}
+              </button>
+            </div>
+          </section>
         )}
 
         {/* ======================================= */}
         {/* MODULE 3: ANNOUNCEMENT MANAGEMENT */}
         {/* ======================================= */}
 
-        {tab === "manage-announcements" && admin && (
+        {tab === "manage-announcements" && notices && (
 
           <AnnouncementManagement
             setEditing={setEditing}
@@ -810,7 +833,7 @@ function App() {
         {/* MODULE 4: FEEDBACK MANAGEMENT */}
         {/* ======================================= */}
 
-        {tab === "manage-feedback" && admin && (
+        {tab === "manage-feedback" && reviews && (
 
           <FeedbackManagement
             filteredFeedback={filteredFeedback}
@@ -867,39 +890,9 @@ function App() {
 
             <div className="mt-4 flex flex-col items-start gap-3 text-sm text-slate-300">
 
-              <button
-                type="button"
-                className="hover:text-white"
-                onClick={() => {
-                  setAdmin(false);
-                  goto("announcements");
-                }}
-              >
-                Construction announcements
-              </button>
-
-              <button
-                type="button"
-                className="hover:text-white"
-                onClick={() => {
-                  setAdmin(false);
-                  goto("submit");
-                }}
-              >
-                Submit feedback
-              </button>
-
-              <button
-                type="button"
-                className="hover:text-white"
-                onClick={() => {
-                  setAdmin(false);
-                  goto("track");
-                }}
-              >
-                Track a report
-              </button>
-
+              {navItems.map(([page,label]) =>
+                <button type="button" key={page} className="hover:text-white" onClick={() => goto(page)}>{label}</button>
+              )}
             </div>
 
           </div>
@@ -914,7 +907,7 @@ function App() {
 
           {" · "}Academic / demonstration use only
 
-          {" · "}Data stored locally
+          {" · "}Announcements stored locally · Feedback stored in Supabase
 
         </div>
 
@@ -939,7 +932,7 @@ function App() {
       {/* FEEDBACK DETAILS MODAL */}
       {/* ============================================= */}
 
-      {selectedFeedback && (
+      {selectedFeedback && reviews && (
 
         <FeedbackDetails
           key={selectedFeedback.id}
@@ -948,7 +941,7 @@ function App() {
               (item) => item.id === selectedFeedback.id
             ) || selectedFeedback
           }
-          isAdmin={admin}
+          isAdmin={reviews}
           onUpdate={updateFeedback}
           onClose={() =>
             setSelectedFeedback(null)
@@ -961,7 +954,7 @@ function App() {
       {/* CREATE / EDIT ANNOUNCEMENT MODAL */}
       {/* ============================================= */}
 
-      {editing !== undefined && (
+      {notices && editing !== undefined && (
 
         <Modal
           title={
@@ -991,7 +984,7 @@ function App() {
       {/* DELETE ANNOUNCEMENT CONFIRMATION */}
       {/* ============================================= */}
 
-      {deleteTarget && (
+      {notices && deleteTarget && (
 
         <Modal
           title="Delete announcement?"

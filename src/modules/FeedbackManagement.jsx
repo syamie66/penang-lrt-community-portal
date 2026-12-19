@@ -44,7 +44,7 @@ export default function FeedbackManagement({
       <SectionHead
         eyebrow="Community Engagement"
         title="Feedback Management"
-        description="Review submitted concerns, change their status and leave visible tracking updates."
+        description="Review submitted concerns, update their status and add internal notes."
       />
 
 
