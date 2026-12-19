@@ -1,4 +1,3 @@
-import { readStored, INITIAL_ANNOUNCEMENTS } from "../lib/data.js";
 
 import React from "react";
 
@@ -6,7 +5,7 @@ import {
   Search,
   Plus,
   Pencil,
-  Archive,
+  Trash2,
   Eye,
   MapPin,
   Megaphone,
@@ -35,15 +34,13 @@ export default function AnnouncementManagement({
   adminSearch,
   setAdminSearch,
   setSelectedAnnouncement,
-  setArchiveTarget,
+  setDeleteTarget,
 }) {
 
   // =====================================================
   // USER INTERFACE
   // =====================================================
 
-  // Keep Part A notices private unless an administrator explicitly publishes a copy.
-  const originals = readStored("mutiara-announcements-v1", INITIAL_ANNOUNCEMENTS);
   return (
     <section className="mx-auto max-w-7xl px-5 py-12 lg:px-8">
 
@@ -54,7 +51,7 @@ export default function AnnouncementManagement({
       <SectionHead
         eyebrow="Content Management"
         title="Manage Announcements"
-        description="Create, edit and archive the notices shown to community members."
+        description="Create, edit and delete the notices shown to community members."
         action={
 
           <button
@@ -75,17 +72,6 @@ export default function AnnouncementManagement({
 
       {/* ============================================= */}
       {/* MAIN ANNOUNCEMENT PANEL */}
-      {originals.length > 0 && <details className="mb-5 text-sm text-slate-600">
-        <summary className="cursor-pointer font-bold text-teal">Review Part A notices ({originals.length})</summary>
-        <p className="my-3">These browser or sample records are separate from published notices. Check for duplicates before publishing a copy.</p>
-        {originals.map((item,index)=>
-          <div className="flex items-center justify-between gap-3 border-b py-2" key={index}>
-            <span>{item.title} · {item.date}</span>
-            <button type="button" className="secondary shrink-0" onClick={()=>{
-              const copy={...item}; delete copy.id; delete copy.version; setEditing(copy);
-            }}>Review copy</button>
-          </div>)}
-      </details>}
       {/* ============================================= */}
 
       <div className="panel overflow-hidden">
@@ -284,13 +270,13 @@ export default function AnnouncementManagement({
                   </button>
 
 
-                  {/* Archive announcement */}
+                  {/* Delete announcement */}
                   <button
                     type="button"
-                    aria-label={`Archive ${announcement.title}`}
-                    title="Archive announcement"
+                    aria-label={`Delete ${announcement.title}`}
+                    title="Delete announcement"
                     onClick={() =>
-                      setArchiveTarget(announcement)
+                      setDeleteTarget(announcement)
                     }
                     className="
                       inline-flex h-10 w-10 items-center
@@ -302,7 +288,7 @@ export default function AnnouncementManagement({
                     "
                   >
 
-                    <Archive size={18} />
+                    <Trash2 size={18} />
 
                   </button>
 

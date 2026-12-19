@@ -26,8 +26,6 @@ import {
 // =====================================================
 
 export default function FeedbackManagement({
-  loading,
-  onRefresh,
   filteredFeedback,
   feedbackSearch,
   setFeedbackSearch,
@@ -44,7 +42,6 @@ export default function FeedbackManagement({
       {/* ============================================= */}
 
       <SectionHead
-        action={<button className="secondary shrink-0" onClick={onRefresh} disabled={loading}>{loading ? "Refreshing…" : "Refresh inbox"}</button>}
         eyebrow="Community Engagement"
         title="Feedback Management"
         description="Review submitted concerns, change their status and leave internal notes."

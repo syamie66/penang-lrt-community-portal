@@ -237,7 +237,7 @@ export default function Home({
           <SectionHead
             eyebrow="Latest Notices"
             title="Construction Updates"
-            description="Recent construction notices and access updates."
+            description="Recent construction notices from the demonstration dataset."
             action={
               <button
                 type="button"

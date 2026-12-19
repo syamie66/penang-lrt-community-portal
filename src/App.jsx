@@ -100,6 +100,7 @@ function App() {
   const [id, setId] = useState(undefined);
   const [profile, setProfile] = useState(null);
   const [problem, setProblem] = useState("");
+  const publicDestination = React.useRef("home");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -131,7 +132,8 @@ function App() {
     return () => { active = false; };
   }, [id, attempt]);
 
-  async function logout() {
+  async function logout(destination = "home") {
+    publicDestination.current = destination;
     try {
       const { error } = await supabase.auth.signOut({ scope: "local" });
       if (error) throw error;
@@ -143,15 +145,15 @@ function App() {
     <main className="mx-auto max-w-lg p-8 space-y-4">
       <p role="alert">{problem}</p>
       <button className="primary" onClick={() => { setProblem(""); setAttempt(x => x+1); }}>Retry</button>
-      <button className="secondary ml-3" onClick={logout}>Sign out</button>
+      <button className="secondary ml-3" onClick={()=>logout()}>Sign out</button>
     </main>
   );
   if (id === undefined || (id && profile?.user_id !== id))
     return <p className="p-10 text-center" role="status">Checking your account…</p>;
-  return <Portal key={id || "guest"} profile={id ? profile : null} logout={logout} />;
+  return <Portal key={id || "guest"} profile={id ? profile : null} logout={logout} initialPage={publicDestination.current} />;
 }
 
-function Portal({ profile, logout }) {
+function Portal({ profile, logout, initialPage }) {
   const [loginOpen, setLoginOpen] = useState(false);
   const notices = profile?.role === "announcement_admin";
   const reviews = profile?.role === "feedback_admin";
@@ -175,6 +177,8 @@ function Portal({ profile, logout }) {
   const [saving,setSaving] = useState(false);
   const [writeError,setWriteError] = useState("");
 
+  const [tab, setTab] = useState(admin ? "dashboard" : initialPage);
+  const [restricted, setRestricted] = useState("");
   const [feedback, setFeedback] = useState([]);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(reviews);
@@ -204,14 +208,16 @@ function Portal({ profile, logout }) {
       }
     }
     loadInbox();
-    return () => {active = false;};
-  }, [reviews,refresh]);
+    const refreshInbox = () => setRefresh(value => value + 1);
+    window.addEventListener("focus",refreshInbox);
+    return () => {active = false; window.removeEventListener("focus",refreshInbox);};
+  }, [reviews, refresh, tab]);
 
   // =====================================================
   // 2. NAVIGATION STATE
   // =====================================================
 
-  const [tab, setTab] = useState(admin ? "dashboard" : "home");
+
 
 
 
@@ -283,6 +289,23 @@ function Portal({ profile, logout }) {
 
   const goto = (page) => {
 
+    if (page === "manage-announcements" && !notices) {
+      setMobileMenu(false);
+      setRestricted("Announcement Administrator");
+      return;
+    }
+    if (page === "manage-feedback" && !reviews) {
+      setMobileMenu(false);
+      setRestricted("Feedback Administrator");
+      return;
+    }
+    if (admin && ["announcements","submit","track"].includes(page)) {
+      if (window.confirm("Sign out and open the public portal?")) {
+        window.scrollTo(0,0);
+        logout(page);
+      }
+      return;
+    }
     setTab(page);
 
     setMobileMenu(false);
@@ -475,8 +498,13 @@ function Portal({ profile, logout }) {
     ? [
         ["dashboard", "Dashboard", LayoutDashboard],
 
-        notices ? ["manage-announcements", "Announcements", Megaphone]
-                : ["manage-feedback", "Feedback inbox", Inbox],
+        [
+          "manage-announcements",
+          "Announcements",
+          Megaphone,
+        ],
+
+        ["manage-feedback", "Feedback inbox", Inbox],
       ]
 
     : [
@@ -505,7 +533,7 @@ function Portal({ profile, logout }) {
           <div className="lrt-top-notice-inner">
             <span className="lrt-top-notice-dot" aria-hidden="true" />
             <span className="lrt-top-notice-text">
-              {topNotice ? topNotice.title : "View Construction Announcements"}
+              {topNotice ? "Alternative Road & Walking Route Information" : "View Construction Announcements"}
             </span>
             <button
               type="button"
@@ -695,6 +723,14 @@ function Portal({ profile, logout }) {
         {noticeError && <p className="p-3 text-center text-red-700" role="alert">
           {noticeError} <button className="underline" onClick={()=>reload()}>Retry</button>
         </p>}
+        {restricted && (
+          <Modal title="Administrator access" onClose={() => setRestricted("")}>
+            <p className="text-sm leading-7 text-slate-600">
+              This action requires the {restricted} account. Sign out and sign in with the appropriate account.
+            </p>
+            <button type="button" className="primary mt-5" onClick={() => setRestricted("")}>Close</button>
+          </Modal>
+        )}
         {loginOpen && <Login close={() => setLoginOpen(false)} />}
 
         {/* ======================================= */}
@@ -760,13 +796,11 @@ function Portal({ profile, logout }) {
             announcements={announcements}
             feedback={feedback}
             goto={goto}
-            setEditing={setEditing}
+            setEditing={notices ? setEditing : () => {}}
             setSelectedFeedback={setSelectedFeedback}
-            setSelectedAnnouncement={setSelectedAnnouncement}
-            role={profile.role}
+            reviews={reviews}
             loading={loading}
             loadError={loadError}
-            refresh={() => setRefresh(value => value+1)}
           />
         )}
 
@@ -782,7 +816,7 @@ function Portal({ profile, logout }) {
             adminSearch={adminSearch}
             setAdminSearch={setAdminSearch}
             setSelectedAnnouncement={setSelectedAnnouncement}
-            setArchiveTarget={setArchiveTarget}
+            setDeleteTarget={setArchiveTarget}
           />
 
         )}
@@ -796,8 +830,6 @@ function Portal({ profile, logout }) {
           <>
           {loadError && <p className="p-4 text-center" role="alert">{loadError}</p>}
           <FeedbackManagement
-            loading={loading}
-            onRefresh={() => setRefresh(value => value + 1)}
             filteredFeedback={filteredFeedback}
             feedbackSearch={feedbackSearch}
             setFeedbackSearch={setFeedbackSearch}
@@ -853,13 +885,36 @@ function Portal({ profile, logout }) {
 
             <div className="mt-4 flex flex-col items-start gap-3 text-sm text-slate-300">
 
-              {(admin ? navItems : [
-                ["announcements", "Construction announcements"],
-                ["submit", "Submit feedback"],
-                ["track", "Track a report"]
-              ]).map(([page,label]) =>
-                <button type="button" key={page} className="hover:text-white" onClick={() => goto(page)}>{label}</button>
-              )}
+              <button
+                type="button"
+                className="hover:text-white"
+                onClick={() => {
+                  goto("announcements");
+                }}
+              >
+                Construction announcements
+              </button>
+
+              <button
+                type="button"
+                className="hover:text-white"
+                onClick={() => {
+                  goto("submit");
+                }}
+              >
+                Submit feedback
+              </button>
+
+              <button
+                type="button"
+                className="hover:text-white"
+                onClick={() => {
+                  goto("track");
+                }}
+              >
+                Track a report
+              </button>
+
             </div>
 
           </div>
@@ -874,7 +929,7 @@ function Portal({ profile, logout }) {
 
           {" · "}Academic / demonstration use only
 
-          {" · "}Announcements and feedback stored in Supabase
+          {" · "}Data stored in Supabase
 
         </div>
 
@@ -956,7 +1011,7 @@ function Portal({ profile, logout }) {
       {notices && archiveTarget && (
 
         <Modal
-          title="Archive announcement?"
+          title="Delete announcement?"
           onClose={() =>
             !saving && setArchiveTarget(null)
           }
@@ -964,7 +1019,7 @@ function Portal({ profile, logout }) {
 
           <p className="text-sm leading-7 text-slate-600">
 
-            Archive <b>{archiveTarget.title}</b>? It will be removed from public view and kept in the database.
+            Remove <b>{archiveTarget.title}</b> from public view? A copy will remain in the database as an archived notice.
           </p>
           {writeError && <p role="alert" className="text-red-700">{writeError}</p>}
 
@@ -987,7 +1042,7 @@ function Portal({ profile, logout }) {
               disabled={saving}
               onClick={()=>writeNotice(()=>archiveNotice(archiveTarget))}
             >
-              {saving ? "Archiving…" : "Archive announcement"}
+              {saving ? "Archiving…" : "Delete announcement"}
             </button>
 
           </div>
