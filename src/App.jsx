@@ -17,12 +17,7 @@ import {
 // DATA AND UTILITY FUNCTIONS
 // =====================================================
 
-import {
-  INITIAL_ANNOUNCEMENTS,
-
-  readStored,
-  makeId,
-} from "./lib/data.js";
+import {loadNotices,publishNotice,archiveNotice} from "./lib/announcements.js";
 
 // =====================================================
 // SHARED COMPONENTS
@@ -54,10 +49,9 @@ import AnnouncementManagement from "./modules/AnnouncementManagement.jsx";
 import FeedbackManagement from "./modules/FeedbackManagement.jsx";
 
 // =====================================================
-// LOCAL STORAGE KEYS
+// ADMINISTRATOR ROLES
 // =====================================================
 
-const ANNOUNCEMENT_KEY = "mutiara-announcements-v1";
 const roles = {
 
   announcement_admin: "Announcement Administrator",
@@ -175,9 +169,11 @@ function Portal({ profile, logout }) {
   // 1. DATA STATE
   // =====================================================
 
-  const [announcements, setAnnouncements] = useState(() =>
-    readStored(ANNOUNCEMENT_KEY, INITIAL_ANNOUNCEMENTS)
-  );
+  const [announcements, setAnnouncements] = useState([]);
+  const [noticeError,setNoticeError] = useState("");
+  const [revision,reload] = React.useReducer(n=>n+1,0);
+  const [saving,setSaving] = useState(false);
+  const [writeError,setWriteError] = useState("");
 
   const [feedback, setFeedback] = useState([]);
   const [loadError, setLoadError] = useState("");
@@ -236,7 +232,7 @@ function Portal({ profile, logout }) {
   // object = edit announcement
   const [editing, setEditing] = useState(undefined);
 
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [archiveTarget, setArchiveTarget] = useState(null);
 
   // =====================================================
   // 4. ANNOUNCEMENT SEARCH STATE
@@ -263,20 +259,25 @@ function Portal({ profile, logout }) {
   // FeedbackTracking.jsx instead of App.jsx.
 
   // =====================================================
-  // 6. LOCAL STORAGE PERSISTENCE
-  // =====================================================
-
-  // Save announcements whenever they change
+  // 6. Shared published notices. Ignore outdated requests after navigation.
   useEffect(() => {
+    let active=true;
+    async function fetchNotices() {
+      try {
+        const rows=await loadNotices();
+        if(active) { setAnnouncements(rows); setNoticeError(""); }
+      } catch {
+        if(active) setNoticeError("Could not refresh announcements. The list may be out of date.");
+      }
+    }
+    fetchNotices();
+    const onFocus=()=>reload();
+    window.addEventListener("focus",onFocus);
+    return ()=>{ active=false; window.removeEventListener("focus",onFocus); };
+  },[revision,tab]);
+  useEffect(()=>{setWriteError("");},[editing,archiveTarget]);
 
-    localStorage.setItem(
-      ANNOUNCEMENT_KEY,
-      JSON.stringify(announcements)
-    );
-
-  }, [announcements]);
-
-  // =====================================================
+  // ===
   // 7. NAVIGATION FUNCTIONS
   // =====================================================
 
@@ -311,64 +312,21 @@ function Portal({ profile, logout }) {
   // MODULE 3: ANNOUNCEMENT MANAGEMENT
   // =====================================================
 
-  // Create or update a construction announcement
-  const saveAnnouncement = (form) => {
-
-    if (editing) {
-
-      // Update an existing announcement
-      setAnnouncements((previousAnnouncements) =>
-        previousAnnouncements.map((announcement) => {
-
-          if (announcement.id === editing.id) {
-            return {
-              ...form,
-              id: announcement.id,
-            };
-          }
-
-          return announcement;
-
-        })
-      );
-
-    } else {
-
-      // Create a new announcement
-      const newAnnouncement = {
-        ...form,
-        id: makeId("ann"),
-      };
-
-      setAnnouncements((previousAnnouncements) => [
-        newAnnouncement,
-        ...previousAnnouncements,
-      ]);
-
-    }
-
-    // Close announcement form
-    setEditing(undefined);
-
-  };
-
-  // Delete a construction announcement
-  const deleteAnnouncement = () => {
-
-    if (!deleteTarget) {
-      return;
-    }
-
-    setAnnouncements((previousAnnouncements) =>
-      previousAnnouncements.filter(
-        (announcement) =>
-          announcement.id !== deleteTarget.id
-      )
-    );
-
-    setDeleteTarget(null);
-
-  };
+  async function writeNotice(action) {
+    if (!notices || saving) return;
+    setSaving(true);
+    setWriteError("");
+    try {
+      await action();
+      setEditing(undefined);
+      setArchiveTarget(null);
+      reload();
+    } catch (error) {
+      setWriteError(["P0002","PGRST116"].includes(error.code)
+        ? "This notice has changed. Close the form, refresh and reopen it."
+        : "Could not confirm the change. Check your connection and the notice list before retrying.");
+    } finally { setSaving(false); }
+  }
 
   // =====================================================
   // MODULE 4: FEEDBACK MANAGEMENT
@@ -547,7 +505,7 @@ function Portal({ profile, logout }) {
           <div className="lrt-top-notice-inner">
             <span className="lrt-top-notice-dot" aria-hidden="true" />
             <span className="lrt-top-notice-text">
-              {topNotice ? "Alternative Road & Walking Route Information" : "View Construction Announcements"}
+              {topNotice ? topNotice.title : "View Construction Announcements"}
             </span>
             <button
               type="button"
@@ -734,6 +692,9 @@ function Portal({ profile, logout }) {
       {/* ============================================= */}
 
       <main className="flex-1">
+        {noticeError && <p className="p-3 text-center text-red-700" role="alert">
+          {noticeError} <button className="underline" onClick={()=>reload()}>Retry</button>
+        </p>}
         {loginOpen && <Login close={() => setLoginOpen(false)} />}
 
         {/* ======================================= */}
@@ -821,7 +782,7 @@ function Portal({ profile, logout }) {
             adminSearch={adminSearch}
             setAdminSearch={setAdminSearch}
             setSelectedAnnouncement={setSelectedAnnouncement}
-            setDeleteTarget={setDeleteTarget}
+            setArchiveTarget={setArchiveTarget}
           />
 
         )}
@@ -913,7 +874,7 @@ function Portal({ profile, logout }) {
 
           {" · "}Academic / demonstration use only
 
-          {" · "}Announcements stored locally · Feedback stored in Supabase
+          {" · "}Announcements and feedback stored in Supabase
 
         </div>
 
@@ -964,13 +925,13 @@ function Portal({ profile, logout }) {
 
         <Modal
           title={
-            editing
+            editing?.id
               ? "Edit announcement"
               : "Create announcement"
           }
           wide
           onClose={() =>
-            setEditing(undefined)
+            !saving && setEditing(undefined)
           }
         >
 
@@ -979,7 +940,9 @@ function Portal({ profile, logout }) {
             onCancel={() =>
               setEditing(undefined)
             }
-            onSave={saveAnnouncement}
+            saving={saving}
+            writeError={writeError}
+            onSave={form=>writeNotice(()=>publishNotice(form))}
           />
 
         </Modal>
@@ -987,36 +950,32 @@ function Portal({ profile, logout }) {
       )}
 
       {/* ============================================= */}
-      {/* DELETE ANNOUNCEMENT CONFIRMATION */}
+      {/* ARCHIVE ANNOUNCEMENT CONFIRMATION */}
       {/* ============================================= */}
 
-      {notices && deleteTarget && (
+      {notices && archiveTarget && (
 
         <Modal
-          title="Delete announcement?"
+          title="Archive announcement?"
           onClose={() =>
-            setDeleteTarget(null)
+            !saving && setArchiveTarget(null)
           }
         >
 
           <p className="text-sm leading-7 text-slate-600">
 
-            Are you sure you want to remove{" "}
-
-            <b>{deleteTarget.title}</b>?
-
-            {" "}This deletes the announcement from
-            this browser and cannot be undone.
-
+            Archive <b>{archiveTarget.title}</b>? It will be removed from public view and kept in the database.
           </p>
+          {writeError && <p role="alert" className="text-red-700">{writeError}</p>}
 
           <div className="mt-7 flex justify-end gap-3">
 
             <button
               type="button"
               className="secondary"
+              disabled={saving}
               onClick={() =>
-                setDeleteTarget(null)
+                setArchiveTarget(null)
               }
             >
               Cancel
@@ -1025,9 +984,10 @@ function Portal({ profile, logout }) {
             <button
               type="button"
               className="rounded-xl bg-red-600 px-5 py-3 text-sm font-bold text-white hover:bg-red-700"
-              onClick={deleteAnnouncement}
+              disabled={saving}
+              onClick={()=>writeNotice(()=>archiveNotice(archiveTarget))}
             >
-              Delete announcement
+              {saving ? "Archiving…" : "Archive announcement"}
             </button>
 
           </div>

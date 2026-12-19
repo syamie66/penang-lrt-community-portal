@@ -667,7 +667,7 @@ const affectedGroupOptions = [
 // Module 3: show details only for selected groups
 // =====================================================
 
-function AnnouncementForm({ initial, onSave, onCancel }) {
+function AnnouncementForm({ initial, onSave, onCancel, saving, writeError }) {
   const [form, setForm] = useState(() => ({
     ...blankAnnouncement,
     ...(initial || {}),
@@ -711,7 +711,7 @@ function AnnouncementForm({ initial, onSave, onCancel }) {
 
   const handleSubmit = (event) => {
     event.preventDefault();
-    if (hasErrors) return;
+    if (hasErrors || saving) return;
 
     // Clear data for groups that are not selected.
     const prepared = {
@@ -1016,13 +1016,14 @@ function AnnouncementForm({ initial, onSave, onCancel }) {
         Feature this announcement on the home page
       </label>
 
+      {writeError && <p className="text-red-700" role="alert">{writeError}</p>}
       {/* FORM ACTIONS */}
       <div className="flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-5">
-        <button type="button" onClick={onCancel} className="secondary">
+        <button type="button" disabled={saving} onClick={onCancel} className="secondary">
           Cancel
         </button>
-        <button type="submit" disabled={hasErrors} className="primary">
-          {initial ? "Save changes" : "Publish announcement"}
+        <button type="submit" disabled={hasErrors || saving} className="primary">
+          {saving ? "Saving…" : initial?.id ? "Save changes" : "Publish announcement"}
         </button>
       </div>
     </form>
